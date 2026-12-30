@@ -1,3 +1,4 @@
+// Modified for external phone routing. This build never starts or stops a VPN.
 import CellUseTunnel
 import DeviceHubClient
 import DeviceHubCore
@@ -16,8 +17,16 @@ import Vision
 
 @MainActor @Observable
 final class ProbeModel {
-    @ObservationIgnored let localConnection = CellUseTunnelController(
-        providerBundleIdentifier: (Bundle.main.bundleIdentifier ?? "com.example.skydive") + ".tunnel")
+    var connectionHint: String {
+        routeMode == .direct
+            ? "未检测到外部回环，正在尝试本机 Wi-Fi 直连。"
+            : "已检测到外部 VPN 的本机回环。"
+    }
+    var connectionFailure: String {
+        routeMode == .direct
+            ? "当前 VPN 没有可用的本机回环，iOS 也未能直连。请确认 Wi-Fi、开发者模式和本地网络权限已开启。若仍失败，当前 VPN 可能不支持手机控制。"
+            : "本机回环连接失败。请确认外部 VPN 仍在运行，并允许本地网络访问。"
+    }
     private(set) var advertising = false
     private(set) var pairedNow = false
     private(set) var justPairedDevice: DeviceSummary?
@@ -232,7 +241,7 @@ final class ProbeModel {
     var routeMode: ConnectionRoute.Mode = .localVPN
     var vpnPeer = "10.7.0.1"
     private(set) var routeSnapshot = RouteDiagnostics.Snapshot(mode: .localVPN)
-    private(set) var routeMessage = "Enable LocalDevVPN, then keep Wi-Fi on for discovery."
+    private(set) var routeMessage = "Keep your VPN connected and Wi-Fi on for discovery."
     private(set) var applyingRoute = false
 
     struct TransportEvent: Encodable {
@@ -311,8 +320,18 @@ final class ProbeModel {
     }
 
     func prepare() async {
-        guard !initialized else { return }
-        routeMode = .localVPN
+        let reflected = await PhoneLoopbackCheck.reflected()
+        guard !Task.isCancelled else { return }
+        let selected: ConnectionRoute.Mode = reflected ? .localVPN : .direct
+        if initialized && routeMode == selected { return }
+        if initialized {
+            await availability.stop()
+            guard !Task.isCancelled else { return }
+            client = nil
+            initialized = false
+            devices = []
+        }
+        routeMode = selected
         vpnPeer = TunnelConfiguration.standard.deviceAddress
         await configureClient()
     }
@@ -335,11 +354,12 @@ final class ProbeModel {
                 remoteTargetPolicy: .authenticatedDevices)
             let persistence = PairingPersistenceClient.live(
                 descriptor: .pairingVault(service: "\(Bundle.main.bundleIdentifier ?? "PhoneProbe").pairing"))
-            client = DeviceHubClient.live(nativeSessions: native, configuration: configuration,
+            let checked = PhoneRouteGuard.protect(native, mode: route.mode)
+            client = DeviceHubClient.live(nativeSessions: checked, configuration: configuration,
                 diagnostics: diagnostics.recorder, pairingPersistence: persistence)
             devices = try await client!.pairedDevices()
             initialized = true
-            message = "Keep LocalDevVPN enabled. Your saved pairing will be verified through the selected route."
+            message = connectionHint
             await refreshRouteDiagnostics()
             startDiscovery()
         } catch {

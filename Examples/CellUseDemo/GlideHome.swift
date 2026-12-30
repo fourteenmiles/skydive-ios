@@ -1,3 +1,4 @@
+// Modified for external phone routing. This build never starts or stops a VPN.
 import SwiftUI
 import SafariServices
 import UniformTypeIdentifiers
@@ -121,7 +122,6 @@ struct GlideHome: View {
                 guard !Task.isCancelled else { return }
                 switch error as? GlideReconnectError {
                 case .pairing, .choose: setup = true
-                case .tunnel: problem = "Skydive couldn’t start its local VPN. Check for another active VPN and try again."
                 case .network: problem = "Check Wi-Fi and Skydive’s Local Network permission, then try again."
                 case .portrait: problem = "Hold your iPhone upright and tap Start again."
                 case .busy: problem = "Phone control is busy. Try again in a moment."
@@ -131,7 +131,7 @@ struct GlideHome: View {
                         problem = "Skydive couldn’t verify your pairing. Open Settings, then Phone control to pair again."
                     case .developerModeDisabled: problem = "Turn on Developer Mode in Settings under Privacy & Security."
                     case .deviceLocked: problem = "Unlock this iPhone and try again."
-                    default: problem = "Skydive couldn’t reach this iPhone. Check Wi-Fi and tap Start to retry."
+                    default: problem = model.connectionFailure
                     }
                 }
             }
@@ -351,7 +351,7 @@ private struct SkydiveSettings: View {
             try Task.checkCancellation()
             screenCheck = "Screen capture is working."
         } catch {
-            screenCheck = "Couldn’t connect. Check Phone control and try again."
+            screenCheck = model.connectionFailure
         }
         if !model.closing && (model.hasSession || model.connecting) { await model.stop() }
     }
@@ -414,7 +414,7 @@ private struct SkydiveSettings: View {
                         Label(screenCheck,systemImage:"iphone").font(.subheadline)
                     }
                 } footer: {
-                    Text("Tests screen capture on this iPhone using the local VPN. No ChatGPT session starts.")
+                    Text("仅在本机测试屏幕捕获。不会切换 VPN 或启动 ChatGPT 会话。")
                 }
                 if account.signedIn {
                     if consent {

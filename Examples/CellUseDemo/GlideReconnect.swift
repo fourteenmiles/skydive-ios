@@ -1,10 +1,10 @@
+// Modified for external phone routing. This build never starts or stops a VPN.
 import Foundation
 import DeviceHubCore
 import DeviceHubMedia
-import NetworkExtension
 
 enum GlideReconnectError: Error {
-    case tunnel, unavailable, choose, pairing, network, portrait, busy
+    case unavailable, choose, pairing, network, portrait, busy
 }
 
 @MainActor extension ProbeModel {
@@ -26,9 +26,6 @@ enum GlideReconnectError: Error {
         guard !closing else { throw GlideReconnectError.busy }
         // Stop already closed the transport. Keep the idle paired client.
         if hasSession || connecting || discoveryActive { await stop() }
-        try Task.checkCancellation()
-        do { try await localConnection.connect(displayName:"Skydive") }
-        catch { try Task.checkCancellation(); throw GlideReconnectError.tunnel }
         try Task.checkCancellation()
         await prepare()
         try Task.checkCancellation()

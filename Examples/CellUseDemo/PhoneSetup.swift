@@ -1,8 +1,8 @@
+// Modified for external phone routing. This build never starts or stops a VPN.
 import DeviceHubMedia
 import SwiftUI
 import DeviceHubClient
 import DeviceHubCore
-import NetworkExtension
 import UIKit
 
 struct PhoneSetup: View {
@@ -43,12 +43,12 @@ struct PhoneSetup: View {
     private var detail: String {
         switch stage {
         case .welcome: return returning ? "Skydive will use your saved pairing. Keep your iPhone unlocked and Wi-Fi on." : "Skydive needs a local connection to see your screen and tap for you. You choose when to share with OpenAI."
-        case .starting: return "Allow the requests from iOS. You may need to enter your iPhone passcode."
-        case .pair: return "You’ll make a quick visit to Settings. Read the steps first so you know where to go."
+        case .starting: return "正在检查本机连接。请允许访问本地网络并保持 Wi-Fi 开启。"
+        case .pair: return model.connectionHint + " 请按下方步骤配对。"
         case .pairing:
             return model.pairingCode == nil ? "Stay here until your six-digit code appears." : "Remember these digits before you switch to Settings. Only enter them on this iPhone."
         case .choose: return "Choose only the iPhone you’re holding."
-        case .finding: return "Keep Wi-Fi on and hold your phone upright. Skydive is checking the screen and touch controls."
+        case .finding: return model.connectionHint + " 请保持手机竖直、解锁并连接 Wi-Fi。"
         case .ready: return "Your iPhone is connected. Screen sharing with OpenAI starts only when you start a live session."
         case .failed: return issue
         }
@@ -100,13 +100,13 @@ struct PhoneSetup: View {
                     dismiss()
                 }
             }
-            if !busy && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
+            if !busy && (model.hasSession || !model.devices.isEmpty || model.discoveryActive) {
                 ToolbarItem(placement:.primaryAction) {
                     Menu {
                         if model.hasSession || model.agentRun != nil {
                             Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
                         }
-                        if model.hasSession || model.localConnection.status == .connected {
+                        if model.hasSession || model.discoveryActive {
                             Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
                         }
                         if !model.devices.isEmpty {
@@ -119,11 +119,8 @@ struct PhoneSetup: View {
         .interactiveDismissDisabled(busy)
         .onAppear {
             if model.phoneReady { stage = .ready }
-            else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
-                if model.devices.isEmpty { stage = .pair }
-                else if model.devices.count > 1 || (UserDefaults.standard.string(forKey:"glide.lastPhone").map { saved in
-                    !model.devices.contains { $0.id.rawValue == saved }
-                } ?? false) { stage = .choose }
+            else if model.discoveryActive && model.initialized && !model.hasSession && model.devices.count > 1 {
+                stage = .choose
             }
             else if model.agentRun != nil { tools = true }
         }
@@ -144,7 +141,7 @@ struct PhoneSetup: View {
         case .welcome, .starting:
             VStack(spacing:18) {
                 item("network","Local network","Tap Allow so Skydive can find this iPhone.")
-                item("shield","VPN configuration","Tap Allow to connect Skydive to this phone. This can replace another active VPN. Your regular internet traffic stays outside Skydive.")
+                item("shield","保留当前 VPN","保持小火箭连接。Skydive 会检查外部回环，若不可用则尝试本机 Wi-Fi 直连。此实验版本不会切换 VPN。")
             }.card()
         case .pair, .pairing:
             if let code = model.pairingCode, stage == .pairing {
@@ -212,7 +209,6 @@ struct PhoneSetup: View {
 
     private func disconnect() {
         work?.cancel()
-        model.localConnection.disconnect()
         stage = .welcome
         work = Task { await model.stop() }
     }
@@ -223,12 +219,6 @@ struct PhoneSetup: View {
         retryPair = false
         work = Task {
             if model.hasSession || model.agentRun != nil || model.initialized { await model.stop() }
-            guard !Task.isCancelled else { return }
-            do { try await model.localConnection.connect(displayName:"Skydive") }
-            catch {
-                if !Task.isCancelled { fail("Allow Skydive to add a VPN configuration. If another VPN is active, pause it first.") }
-                return
-            }
             guard !Task.isCancelled else { return }
             await model.prepare()
             guard !Task.isCancelled else { return }
@@ -280,7 +270,7 @@ struct PhoneSetup: View {
         }
         if model.hasSession || model.connecting { await model.stop() }
         guard !Task.isCancelled else { return }
-        explain("Skydive couldn’t reach this iPhone. Keep Wi-Fi on, unlock your phone and check Local Network in Skydive’s settings.",settings:true)
+        explain(model.connectionFailure,settings:true)
     }
 
     private func fail(_ text:String,settings:Bool = false,pair:Bool = false) {
